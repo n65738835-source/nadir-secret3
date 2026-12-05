@@ -1,0 +1,196 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NADIR SECRET</title>
+<style>
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: #0b1020;
+    color: white;
+    font-family: Arial, sans-serif;
+}
+.card {
+    width: 100%;
+    max-width: 410px;
+    padding: 28px 22px;
+    background: #151e32;
+    border: 1px solid #34415b;
+    border-radius: 20px;
+    text-align: center;
+}
+.lock { font-size: 48px; }
+h1 { letter-spacing: 2px; }
+p { color: #b5c0d4; line-height: 1.8; }
+textarea, input {
+    width: 100%;
+    margin-top: 13px;
+    padding: 14px;
+    border: 1px solid #465571;
+    border-radius: 10px;
+    background: #0b1020;
+    color: white;
+    font-size: 15px;
+}
+textarea { min-height: 125px; resize: vertical; }
+button {
+    width: 100%;
+    margin-top: 16px;
+    padding: 15px;
+    border: 0;
+    border-radius: 10px;
+    background: #4778ef;
+    color: white;
+    font-size: 16px;
+    font-weight: bold;
+}
+button:disabled { opacity: .6; }
+#result {
+    display: none;
+    margin-top: 20px;
+    padding: 15px;
+    border-radius: 10px;
+    background: #0b1020;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.8;
+}
+</style>
+</head>
+<body>
+<div class="card">
+    <div class="lock">🔐</div>
+    <h1>NADIR SECRET</h1>
+    <p>هذه رسالة مشفّرة. أدخل كلمة المرور لقراءتها.</p>
+
+    <textarea id="encrypted" placeholder="الصق الرسالة المشفّرة هنا"></textarea>
+    <input id="password" type="password" placeholder="كلمة المرور">
+
+    <button id="openButton" onclick="openMessage()">فتح الرسالة</button>
+    <div id="result"></div>
+</div>
+
+<script>
+function decodeBase64URL(text) {
+    text = text.replace(/\s/g, "").replace(/-/g, "+").replace(/_/g, "/");
+    text += "=".repeat((4 - text.length % 4) % 4);
+
+    const binary = atob(text);
+    return Uint8Array.from(binary, c => c.charCodeAt(0));
+}
+
+async function openMessage() {
+    const encrypted = document.getElementById("encrypted").value;
+    const password = document.getElementById("password").value;
+    const result = document.getElementById("result");
+    const button = document.getElementById("openButton");
+
+    result.style.display = "block";
+
+    if (!encrypted.trim() || !password) {
+        result.textContent = "أدخل الرسالة وكلمة المرور أولاً.";
+        return;
+    }
+
+    button.disabled = true;
+    result.textContent = "جارٍ فك التشفير...";
+
+    try {
+        const raw = decodeBase64URL(encrypted);
+
+        if (raw.length < 89) {
+            throw new Error("invalid");
+        }
+
+        const salt = raw.slice(0, 16);
+        const token = raw.slice(16);
+
+        if (token[0] !== 0x80 || (token.length - 57) % 16 !== 0) {
+            throw new Error("invalid");
+        }
+
+        const encoder = new TextEncoder();
+
+        const passwordKey = await crypto.subtle.importKey(
+            "raw",
+            encoder.encode(password),
+            "PBKDF2",
+            false,
+            ["deriveBits"]
+        );
+
+        const derived = new Uint8Array(
+            await crypto.subtle.deriveBits(
+                {
+                    name: "PBKDF2",
+                    salt: salt,
+                    iterations: 300000,
+                    hash: "SHA-256"
+                },
+                passwordKey,
+                256
+            )
+        );
+
+        const signingKey = await crypto.subtle.importKey(
+            "raw",
+            derived.slice(0, 16),
+            { name: "HMAC", hash: "SHA-256" },
+            false,
+            ["verify"]
+        );
+
+        const encryptionKey = await crypto.subtle.importKey(
+            "raw",
+            derived.slice(16, 32),
+            { name: "AES-CBC" },
+            false,
+            ["decrypt"]
+        );
+
+        const signedData = token.slice(0, -32);
+        const signature = token.slice(-32);
+
+        const valid = await crypto.subtle.verify(
+            "HMAC",
+            signingKey,
+            signature,
+            signedData
+        );
+
+        if (!valid) {
+            throw new Error("invalid");
+        }
+
+        const iv = token.slice(9, 25);
+        const ciphertext = token.slice(25, -32);
+
+        const plaintext = await crypto.subtle.decrypt(
+            { name: "AES-CBC", iv: iv },
+            encryptionKey,
+            ciphertext
+        );
+
+        const message = new TextDecoder("utf-8", {
+            fatal: true
+        }).decode(plaintext);
+
+        result.textContent = "🔓 الرسالة الأصلية:\n\n" + message;
+
+    } catch (error) {
+        result.textContent =
+            "تعذر فك التشفير. تحقق من الرسالة وكلمة المرور.";
+    } finally {
+        button.disabled = false;
+    }
+}
+</script>
+</body>
+</html>
